@@ -1,0 +1,7 @@
+# 64-bit CPython 3.11–3.13 on Raspberry Pi OS or Linux x86_64.
+numpy==2.3.5
+opencv-python-headless==5.0.0.93
+onnxruntime==1.31.0
+flatbuffers==25.12.19
+packaging==26.3
+protobuf==7.36.2

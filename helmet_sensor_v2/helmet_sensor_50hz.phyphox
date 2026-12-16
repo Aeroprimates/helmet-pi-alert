@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phyphox version="1.17" locale="zh">
+  <title>安全帽 Sensor v2 (50Hz AHRS)</title>
+  <category>EAI 專題</category>
+  <icon>帽2</icon>
+  <description>
+    安全帽佩戴偵測 v2：50 Hz 三軸加速度與陀螺儀 + 5 Hz 氣壓。
+    專為 6-DOF 姿態解算（Mahony AHRS）與垂直高度卡爾曼濾波設計，亦相容舊版分析程式。
+    啟動前先將手機／安全帽靜置於平面上 5 秒完成零偏與雜訊底層校正，完成後即可開始測試。
+    不要鑽孔改造作業用安全帽，此原型僅供安全環境下的專題研究與展示。
+  </description>
+  <link label="phyphox 遠端介面">https://phyphox.org/docs/remote-interface/</link>
+  <data-containers>
+    <container size="512">accel_x</container>
+    <container size="512">accel_y</container>
+    <container size="512">accel_z</container>
+    <container size="512">accel_time</container>
+    <container size="512">gyro_x</container>
+    <container size="512">gyro_y</container>
+    <container size="512">gyro_z</container>
+    <container size="512">gyro_time</container>
+    <container size="256">pressure_hpa</container>
+    <container size="256">pressure_time</container>
+  </data-containers>
+  <input>
+    <sensor type="accelerometer" rate="50" rateStrategy="auto">
+      <output component="x">accel_x</output>
+      <output component="y">accel_y</output>
+      <output component="z">accel_z</output>
+      <output component="t">accel_time</output>
+    </sensor>
+    <sensor type="gyroscope" rate="50" rateStrategy="auto">
+      <output component="x">gyro_x</output>
+      <output component="y">gyro_y</output>
+      <output component="z">gyro_z</output>
+      <output component="t">gyro_time</output>
+    </sensor>
+    <sensor type="pressure" rate="5" rateStrategy="auto">
+      <output component="x">pressure_hpa</output>
+      <output component="t">pressure_time</output>
+    </sensor>
+  </input>
+  <views>
+    <view label="使用說明">
+      <info label="本實驗為 v2 高頻版本（IMU 50 Hz、氣壓 5 Hz），不含 Camera。" />
+      <info label="1. 先將手機或安全帽靜置於任一平面，保持完全不動。" />
+      <info label="2. 開啟遠端存取，按播放，在樹莓派執行 ./run.sh 或 ./run.sh sensor。" />
+      <info label="3. 等待校正完成（約 5 秒，會自動學習陀螺儀零偏與平面底噪）後再開始移動。" />
+      <info label="4. 測試請先模擬戴帽，再模擬取下。只測感測器可用 ./run.sh sensor --dry-run。" />
+      <value label="加速度目前時間" unit="s" precision="2"><input>accel_time</input></value>
+      <value label="陀螺儀目前時間" unit="s" precision="2"><input>gyro_time</input></value>
+      <value label="氣壓目前時間" unit="s" precision="2"><input>pressure_time</input></value>
+    </view>
+    <view label="加速度 (50Hz)">
+      <info label="包含重力，單位 m/s²。要求取樣率 50 Hz（buffer 512 筆）。" />
+      <value label="X" unit="m/s²" precision="3"><input>accel_x</input></value>
+      <value label="Y" unit="m/s²" precision="3"><input>accel_y</input></value>
+      <value label="Z" unit="m/s²" precision="3"><input>accel_z</input></value>
+      <value label="時間" unit="s" precision="3"><input>accel_time</input></value>
+    </view>
+    <view label="陀螺儀 (50Hz)">
+      <info label="角速度單位 rad/s。要求取樣率 50 Hz（buffer 512 筆）。" />
+      <value label="X" unit="rad/s" precision="3"><input>gyro_x</input></value>
+      <value label="Y" unit="rad/s" precision="3"><input>gyro_y</input></value>
+      <value label="Z" unit="rad/s" precision="3"><input>gyro_z</input></value>
+      <value label="時間" unit="s" precision="3"><input>gyro_time</input></value>
+    </view>
+    <view label="氣壓 (5Hz)">
+      <info label="要求取樣率 5 Hz（buffer 256 筆），與世界座標垂直加速度做卡爾曼融合。" />
+      <value label="氣壓" unit="hPa" precision="3"><input>pressure_hpa</input></value>
+      <value label="時間" unit="s" precision="3"><input>pressure_time</input></value>
+    </view>
+  </views>
+  <export>
+    <set name="Accelerometer">
+      <data name="Time (s)">accel_time</data>
+      <data name="X (m/s2)">accel_x</data>
+      <data name="Y (m/s2)">accel_y</data>
+      <data name="Z (m/s2)">accel_z</data>
+    </set>
+    <set name="Gyroscope">
+      <data name="Time (s)">gyro_time</data>
+      <data name="X (rad/s)">gyro_x</data>
+      <data name="Y (rad/s)">gyro_y</data>
+      <data name="Z (rad/s)">gyro_z</data>
+    </set>
+    <set name="Pressure">
+      <data name="Time (s)">pressure_time</data>
+      <data name="Pressure (hPa)">pressure_hpa</data>
+    </set>
+  </export>
+</phyphox>
