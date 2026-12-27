@@ -90,6 +90,9 @@ class PhyphoxClientV2:
             raise ValueError('buffers must map all ten configured sensor fields to names')
         self.timeout = config.get('timeout_s', 2.0)
         self.max_age = config.get('stale_after_s', 1.5)
+        self.max_sensor_skew_s = config.get('max_sensor_skew_s', 5.0)
+        if not finite(self.max_sensor_skew_s) or self.max_sensor_skew_s <= 0:
+            raise ValueError('max_sensor_skew_s must be finite and positive')
         self.window = config.get('feature_window_s', 1.0)
         for value in (self.timeout, self.max_age, self.window):
             if not finite(value) or value <= 0:
@@ -266,7 +269,10 @@ class PhyphoxClientV2:
             self.generation += 1
             self.invalidate()
         fresh_flags = [self._fresh(k, stamp, now) for k, stamp in stamps.items()]
-        aligned = max(stamps.values()) - min(stamps.values()) <= self.max_age
+        # Sensor clocks can be offset even while all three streams keep advancing.
+        # Allow one floating-point step at the inclusive boundary (e.g. 8.8 - 3.8).
+        deadline = min(stamps.values()) + self.max_sensor_skew_s
+        aligned = max(stamps.values()) <= math.nextafter(deadline, math.inf)
         fresh = all(fresh_flags) and aligned and request_duration_s <= self.max_age
 
         sample = {

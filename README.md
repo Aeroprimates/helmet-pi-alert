@@ -1,6 +1,6 @@
 # 樹莓派安全帽告警
 
-一台樹莓派同時讀取 **USB 攝影機**與**一支執行 phyphox 的手機**。兩組各自寫入 JSONL，由同一個程式比對時間、去重並透過 LINE Messaging API 通知。預設雙來源模式要求兩邊都達標。支援 SSH，無需螢幕或桌面。
+一台樹莓派同時讀取 **USB 攝影機**與**一支執行 phyphox 的手機**。兩組各自寫入 JSONL，由同一個程式比對時間、去重並透過 LINE Messaging API 通知。預設雙來源模式要求兩邊都達標。在樹莓派桌面啟動時會自動顯示相機畫面，也支援無螢幕的 SSH 操作。
 
 > **使用限制**　相機只有工區資訊，無法辨識人員身分。請優先在單人、單工區情境測試。多人同框時，感測器綁定者可能與影像中未戴帽的人不同。告警只供現場複核，不能取代安全管理。請勿鑽孔或改造防護裝備。
 
@@ -10,7 +10,7 @@
 
 ```bash
 sudo apt update
-sudo apt install -y git python3 python3-venv util-linux
+sudo apt install -y git python3 python3-venv python3-tk util-linux
 git clone https://github.com/Aeroprimates/helmet-pi-alert.git
 cd helmet-pi-alert
 ./run.sh --demo
@@ -19,6 +19,7 @@ cd helmet-pi-alert
 
 - `--demo` 不需要硬體或 LINE 憑證。它產生 13 筆模擬相機觀測和 210 筆感測器 v2 演算結果，兩次取下相隔不到 30 秒，應只預覽 **1 筆**告警。
 - `--check-camera` 會首次建立 `.venv`、從 PyPI 安裝固定版本套件、校驗隨附模型並跑一次 CPU 推論。它不開啟 USB 裝置。即使跳過這一步，啟動實機相機時也會自動準備環境。
+- 只有相機視窗需要 `python3-tk`。無桌面的樹莓派可省略這個套件。
 
 ## 2. 手機、相機與 LINE
 
@@ -44,6 +45,7 @@ cd helmet-pi-alert
 | `./run.sh sensor` | 僅啟動手機感測器 | 是 |
 | `./run.sh --dry-run` | 雙來源實機預覽 | 否 |
 | `./run.sh camera --dry-run` | 僅用相機測試 | 否 |
+| `./run.sh --no-preview` | 雙來源偵測，關閉相機視窗 | 是 |
 | `./run.sh sensor --dry-run` | 僅用手機測試 | 否 |
 | `./run.sh --setup` | 重新設定並離開，Enter 沿用現有值 | 否 |
 | `./run.sh --test-line` | 傳送一則標示為測試的訊息 | 是 |
@@ -51,7 +53,25 @@ cd helmet-pi-alert
 
 單來源只詢問所需設定，之後切換模式時會補問缺少的欄位。手機 IP 改變時用 `./run.sh sensor --setup`。建議正式啟用前先用 `--dry-run` 確認現場行為，再用 `--test-line` 確認手機收到。LINE API 接受請求不保證收件人已收到或讀取。
 
+### 相機即時視窗
+
+如果已安裝舊版，先按 Ctrl+C 停止程式，再從樹莓派桌面的終端機更新並測試相機。
+
+```bash
+cd ~/helmet-pi-alert
+git pull --ff-only
+sudo apt update
+sudo apt install -y python3-tk
+./run.sh camera --dry-run
+```
+
+實機模式 `camera` 與 `both`（預設）會顯示即時影像。綠框為戴帽、紅框為未戴帽，百分比是模型信心分數。下方顯示拍攝時間與當幀各類數量。視窗使用同一次推論的結果，不儲存影像。若超過 3 秒沒收到畫面，視窗會清空並顯示等待提示，恢復後自動更新。
+
+按 Esc 或視窗的關閉鍵只會關閉畫面，偵測及原有通知模式會繼續執行。請回到終端機按 Ctrl+C 停止程式，再執行 `./run.sh` 啟用雙來源和 LINE 推播。一般 SSH、沒有可用桌面或缺少 Tk 時會提示並繼續無視窗偵測。可加 `--no-preview` 主動停用視窗。
+
 ## 4. 怎樣才會發出通知
+
+**手機內部的時間差** 由 [helmet_sensor_v2/config.example.json](helmet_sensor_v2/config.example.json) 的 `max_sensor_skew_s` 控制。加速度計、陀螺儀與氣壓計各自的最新時間戳，最早與最晚可相差 **5 秒（含）**。程式每次啟動時讀取這個檔案。若任一感測器停止更新超過 1.5 秒，仍會依 `stale_after_s` 判定資料過期。`algorithm.max_gap_s` 的連續資料間隔上限也維持 1.5 秒。相機和手機之間的配對時間另計。
 
 | 來源 | 判斷規則 |
 | --- | --- |

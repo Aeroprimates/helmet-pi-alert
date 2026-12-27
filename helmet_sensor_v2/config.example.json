@@ -2,6 +2,7 @@
   "poll_interval_s": 0.2,
   "timeout_s": 2.0,
   "stale_after_s": 1.5,
+  "max_sensor_skew_s": 5.0,
   "feature_window_s": 1.0,
   "includes_gravity": true,
   "record_raw_samples": true,

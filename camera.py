@@ -1,4 +1,4 @@
-"""Headless V4L2 producer for the 640 px, two-class EAI helmet model."""
+"""V4L2 producer for the 640 px, two-class EAI helmet model."""
 
 from datetime import datetime, timedelta, timezone
 from queue import Empty, Queue
@@ -119,6 +119,7 @@ def _capture(device, frames, done):
 def run(config, emit, stop):
     """Emit one anonymous zone observation for each frame with any bare head."""
     detector = Detector(config["model"])
+    preview = config.get("preview")
     frames = Queue(maxsize=1)
     done = threading.Event()
     reader = threading.Thread(target=_capture, args=(config["device"], frames, done),
@@ -136,6 +137,8 @@ def run(config, emit, stop):
             if not stop.is_set() and (boxes[:, 5] == 1).any():
                 emit({"worker_id": None, "observed_at": captured.isoformat(timespec="milliseconds"),
                       "zone_id": config["zone_id"], "source": "camera", "helmet_state": "not_worn"})
+            if preview and not stop.is_set():
+                preview(captured, image, boxes)
     finally:
         done.set()
         reader.join(timeout=2)

@@ -95,3 +95,26 @@ class CameraTests(unittest.TestCase):
             "source": "camera",
             "helmet_state": "not_worn",
         }])
+
+    def test_preview_gets_all_inferred_frames_without_extra_observations(self):
+        stop = threading.Event()
+        events, shown = [], []
+        detections = [np.empty((0, 6)), np.zeros((1, 6)), np.ones((2, 6))]
+
+        def capture(device, frames, done):
+            for image in ("empty", "helmet", "bare"):
+                frames.put((datetime.now(camera.TAIPEI), image))
+            done.wait(1)
+
+        def show(captured, image, boxes):
+            shown.append((image, len(boxes)))
+            if image == "bare":
+                stop.set()
+
+        with patch.object(camera, "_capture", capture), patch.object(camera, "Detector") as model:
+            model.return_value.detect.side_effect = detections
+            camera.run({"model": "mock", "device": "0", "zone_id": "A", "preview": show},
+                       events.append, stop)
+        self.assertEqual(shown, [("empty", 0), ("helmet", 1), ("bare", 2)])
+        self.assertEqual([row["helmet_state"] for row in events], ["not_worn"])
+        self.assertEqual(model.return_value.detect.call_count, 3)

@@ -260,6 +260,12 @@ class HelmetDetectorV2:
             return out
 
         eff_t = max(t, raw_accel[-1][0]) if has_raw else t
+        if sample.get('raw_accel') == []:
+            # A gyro/barometer-only update still carries the last accelerometer
+            # time. Match the precision of the client's incremental raw rows.
+            stamps = sample.get('sensor_times_s')
+            if isinstance(stamps, dict) and finite(stamps.get('accel')):
+                eff_t = max(t, round(stamps['accel'], 5))
         if self.last_t is not None and eff_t < self.last_t:
             self._invalidate_calibration()
             self.last_t = None
@@ -267,6 +273,7 @@ class HelmetDetectorV2:
             out['reason'] = 'clock_reset_restart_and_recalibrate'
             return out
         if self.last_t is not None and eff_t == self.last_t:
+            self.last_baro_t = t  # Pressure can advance while the IMU clock stands still.
             out['reason'] = 'duplicate_sample_waiting_for_new_data'
             return out
 

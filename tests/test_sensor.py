@@ -24,6 +24,93 @@ def config(**overrides):
     }
 
 
+class SensorTimingTests(unittest.TestCase):
+    def setUp(self):
+        settings, _, self.Detector, self.Client, _ = sensor._load(config()["sensor_dir"], False)
+        self.settings = {**settings, "phyphox_url": config()["sensor_url"]}
+
+    @staticmethod
+    def payload(accel, gyro, pressure):
+        buffers = {"pressure_time": [pressure], "pressure_hpa": [1013.0]}
+        for name, end in (("accel", accel), ("gyro", gyro)):
+            buffers[name + "_time"] = [end - 0.5, end - 0.25, end]
+            for axis in "xyz":
+                buffers[name + "_" + axis] = [9.81 if name == "accel" and axis == "z" else 0] * 3
+        return {
+            "status": {"measuring": True, "session": "test"},
+            "buffer": {key: {"buffer": values} for key, values in buffers.items()},
+        }
+
+    def test_latest_sensor_timestamps_allow_up_to_five_seconds(self):
+        for times, expected in (
+            ((10, 10, 5), True),
+            ((8.8, 8.8, 3.8), True),
+            ((5.94, 5.94, 0.94), True),
+            ((5.940001, 5.94, 0.94), False),
+            ((5, 10, 8), True),
+            ((10, 5, 10), True),
+            ((10, 10, 4.999), False),
+            ((4.999, 10, 8), False),
+            ((10, 4.999, 10), False),
+        ):
+            with self.subTest(times=times):
+                client = self.Client(self.settings)
+                initial = self.payload(*(t - 0.25 for t in times))
+                self.assertFalse(client.decode(initial, now=0)["fresh"])
+                sample = client.decode(self.payload(*times), now=0.25)
+                self.assertEqual(sample["fresh"], expected)
+                self.assertEqual("raw_accel" in sample, expected)
+
+    def test_incremental_packet_without_new_accel_preserves_detector_clock(self):
+        for stamp in (10, 9.999999):
+            with self.subTest(stamp=stamp):
+                client = self.Client(self.settings)
+                detector = self.Detector(calibrate_off_head=True)
+                client.decode(self.payload(9, 9, 4), now=0)
+                first = client.decode(self.payload(stamp, 10, 5), now=1)
+                self.assertEqual(detector.update(first, 1)["reason"], "calibrating_off_head")
+                partial = client.decode(self.payload(stamp, 10.125, 5.25), now=1.25)
+                self.assertTrue(partial["fresh"])
+                self.assertEqual(partial["raw_accel"], [])
+                self.assertEqual(detector.update(partial, 1.25)["reason"],
+                                 "duplicate_sample_waiting_for_new_data")
+                resumed = client.decode(self.payload(10.5, 10.5, 5.5), now=1.5)
+                self.assertEqual(detector.update(resumed, 1.5)["calibration_progress_s"], 0.5)
+
+    def test_incremental_packet_still_detects_clock_rollback(self):
+        client = self.Client(self.settings)
+        client.decode(self.payload(9, 9, 4), now=0)
+        first = client.decode(self.payload(10, 10, 5), now=1)
+        partial = client.decode(self.payload(10, 10.125, 5.25), now=1.25)
+        # Exercise the detector's own guards, independently of client session resets.
+        for rollback in ({"t": 5.125}, {"sensor_times_s": {"accel": 9.9}}):
+            with self.subTest(rollback=rollback):
+                detector = self.Detector(calibrate_off_head=True)
+                detector.update(first, 1)
+                detector.update(partial, 1.25)
+                result = detector.update({**partial, **rollback}, 1.5)
+                self.assertEqual(result["reason"], "clock_reset_restart_and_recalibrate")
+                self.assertFalse(detector.calibration_authorized)
+
+    def test_custom_skew_limit_and_invalid_values(self):
+        client = self.Client({**self.settings, "max_sensor_skew_s": 0.5})
+        client.decode(self.payload(9, 9, 8.5), now=0)
+        self.assertTrue(client.decode(self.payload(10, 10, 9.5), now=1)["fresh"])
+        self.assertFalse(client.decode(self.payload(11, 11, 10.4), now=2)["fresh"])
+        for value in (0, -1, True, None, "5", float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "max_sensor_skew_s"):
+                self.Client({**self.settings, "max_sensor_skew_s": value})
+
+    def test_skew_tolerance_does_not_extend_stale_or_http_limits(self):
+        client = self.Client(self.settings)
+        client.decode(self.payload(9, 9, 9), now=0)
+        self.assertTrue(client.decode(self.payload(10, 10, 10), now=1)["fresh"])
+        self.assertTrue(client.decode(self.payload(11.5, 11.5, 10), now=2.5)["fresh"])
+        self.assertFalse(client.decode(self.payload(12, 12, 10), now=3)["fresh"])
+        sample = client.decode(self.payload(14, 14, 14), now=5, request_duration_s=1.6)
+        self.assertFalse(sample["fresh"])
+
+
 class SensorTests(unittest.TestCase):
     def test_reconnect_checks_mapping_before_poll_and_clears_stale_state(self):
         stop = Mock()
@@ -64,6 +151,12 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(stop.wait.call_count, len(packets))
 
     def test_live_polling_uses_all_buffers_and_calibrates_before_alerting(self):
+        self._check_live_polling(0.04)
+
+    def test_live_polling_calibrates_and_alerts_at_five_second_skew(self):
+        self._check_live_polling(5.0)
+
+    def _check_live_polling(self, skew):
         # Present the same 50 Hz motion to the live decoder in phyphox HTTP format.
         settings, _, _, _, demo = sensor._load(config()["sensor_dir"], True)
         frames = iter(demo())
@@ -93,8 +186,10 @@ class SensorTests(unittest.TestCase):
                 ):
                     for sample in frame["sample"][channel]:
                         for name, value in zip(fields, sample):
-                            # The slower barometer trails the IMU by 40 ms.
-                            buffers[name].append(value - 0.04 if name == "pressure_time" else value)
+                            # Shift the IMU forward to keep barometer times nonnegative.
+                            if name in ("accel_time", "gyro_time"):
+                                value = round(value + skew, 5)
+                            buffers[name].append(value)
             payload = {
                 "status": {"measuring": True, "session": "simulation"},
                 "buffer": {k: {"buffer": v[-200:]} for k, v in buffers.items()},
@@ -103,7 +198,7 @@ class SensorTests(unittest.TestCase):
 
         def record(row):
             rows.append(row)
-            if len(rows) == 140:
+            if clock.return_value == 42:
                 stop.is_set.return_value = True
 
         with (redirect_stderr(io.StringIO()) as log,
@@ -111,8 +206,9 @@ class SensorTests(unittest.TestCase):
               patch("time.monotonic", clock)):
             sensor.run(config(), record, stop)
         self.assertIn("校正完成", log.getvalue())
-        self.assertEqual(clock.return_value, 28.4)
-        self.assertEqual(sum(r["result"]["should_notify"] for r in rows), 1)
+        self.assertEqual(len(rows), 208)  # First poll combines three of 210 frames.
+        self.assertEqual(sum(r["result"]["should_notify"] for r in rows[:140]), 1)
+        self.assertEqual(sum(r["result"]["should_notify"] for r in rows[140:]), 1)
         self.assertNotIn("raw_gyro", json.dumps(rows))
         row = next(r for r in rows if r["result"]["should_notify"])
         self.assertTrue(row["result"]["calibrated"])

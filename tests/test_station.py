@@ -1,6 +1,6 @@
 """No devices, credentials, or external network access required."""
 from argparse import Namespace
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -80,7 +80,7 @@ class StationTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         sent = []
         config = dict(zone_id="zone", worker_id="phone", user_id="mock-user", token="fake")
-        args = Namespace(mode="both", dry_run=False)
+        args = Namespace(mode="both", dry_run=False, no_preview=True)
 
         def camera(cfg, emit, stop):
             self.assertNotIn("token", cfg)
@@ -110,3 +110,21 @@ class StationTests(unittest.TestCase):
             file = self.folder / "live" / (source + ".jsonl")
             self.assertEqual(len(file.read_text().splitlines()), size)
             self.assertNotIn(config["token"], file.read_text())
+
+    def test_live_preview_defaults_to_camera_modes_only_and_can_be_disabled(self):
+        def capture(cfg, emit, stop):
+            stop.set()
+
+        for mode, flags, expected in (("both", [], True), ("camera", [], True),
+                                      ("sensor", [], False), ("camera", ["--no-preview"], False)):
+            with (self.subTest(mode=mode, flags=flags), patch.object(app, "STATE", self.folder),
+                  patch("sys.argv", ["app.py", mode, "--dry-run", *flags]),
+                  patch("preview.open_window", return_value=nullcontext("viewer")) as window,
+                  patch("camera.run", side_effect=capture) as camera,
+                  patch("sensor.run", side_effect=capture),
+                  patch("signal.signal"), redirect_stdout(io.StringIO())):
+                sources = ("camera", "sensor") if mode == "both" else (mode,)
+                app.live(app.arguments(), sources, {"zone_id": "test"})
+                self.assertEqual(window.called, expected)
+                if mode != "sensor":
+                    self.assertEqual(camera.call_args.args[0].get("preview"), "viewer" if expected else None)

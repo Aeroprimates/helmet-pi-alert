@@ -2,7 +2,6 @@
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timedelta
-import fcntl
 import hashlib
 import heapq
 import json
@@ -17,6 +16,7 @@ from uuid import uuid4
 
 import camera
 import delivery
+import preview
 from fusion import COOLDOWN, Fusion, TAIPEI, WINDOW, parse
 from journal import Journal, encode
 import sensor
@@ -33,6 +33,7 @@ def arguments():
     group.add_argument("--test-line", action="store_true", help="實際發送一則 LINE 測試訊息")
     group.add_argument("--check-camera", action="store_true", help="檢查模型與推論環境，無需 USB 相機")
     parser.add_argument("--dry-run", action="store_true", help="使用實機但不發送 LINE")
+    parser.add_argument("--no-preview", action="store_true", help="不開啟相機即時視窗，偵測與通知照常運作")
     parser.add_argument("--replay-camera", type=Path, help="離線重播 camera JSONL")
     parser.add_argument("--replay-sensor", type=Path, help="離線重播 sensor v2 JSONL")
     parser.add_argument("--zone", default="ZONE-A", help="離線示範／重播的工區")
@@ -140,6 +141,8 @@ def live(args, sources, settings):
         box = None
         if not args.dry_run:
             box = delivery.Outbox(STATE / "outbox.sqlite", settings["user_id"], settings["token"], COOLDOWN)
+        if "camera" in sources and not args.no_preview:
+            config["preview"] = stack.enter_context(preview.open_window())
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         signal.signal(signal.SIGINT, lambda *_: stop.set())
         try:
@@ -180,6 +183,8 @@ def live(args, sources, settings):
 
 
 def main():
+    import fcntl
+
     os.umask(0o077)
     args = arguments()
     sources = ("camera", "sensor") if args.mode == "both" else (args.mode,)
